@@ -1,0 +1,283 @@
+{
+  "name": "AI Brand Visibility and GEO Audit - Query Opportunities and Report",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f92f5671-f3f0-4c6c-a951-d1e0e30e9ead",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"mode\": \"demo\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "d3c0aaad-41cc-453f-876d-845cbcd3a085",
+      "name": "Brand Configuration"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst c = $input.first().json;\nif (!['demo','live'].includes(c.mode)) throw new Error('Set mode to demo or live.');\nif ('openaiApiKey' in c) throw new Error('Store OpenAI API keys in Custom Auth, never in Brand Configuration.');\nif (c.mode === 'demo') return [{json:{mode:'demo'}}];\nfor (const k of ['brand','category','market']) {\n  if (typeof c[k] !== 'string' || !c[k].trim()) throw new Error('Live mode requires '+k+'.');\n}\nconst allowed = ['mode','brand','brandAliases','brandDomain','competitors','category','market','language','queries','webSearch','repeats','deepAnalysis','maxEstimatedOpenAIUsd'];\nif (Object.keys(c).some(k => !allowed.includes(k))) throw new Error('Unknown configuration field. Check the Actor input schema.');\nconst queries = c.queries ?? [];\nif (!Array.isArray(queries) || queries.some(q => typeof q !== 'string' || !q.trim())) throw new Error('Queries must be an array of nonempty strings.');\nif (new Set(queries.map(q => q.trim().toLowerCase())).size !== queries.length) throw new Error('Remove duplicate queries; use repeats instead.');\nconst repeats = c.repeats ?? 1;\nif (!Number.isInteger(repeats) || repeats < 1 || repeats > 3 || (queries.length || 10)*repeats > 20) throw new Error('Use 1–3 repeats and no more than 20 observations.');\nif (c.language !== undefined && !['es','en'].includes(c.language)) throw new Error('Language must be es or en.');\nfor (const k of ['webSearch','deepAnalysis']) if (c[k] !== undefined && typeof c[k] !== 'boolean') throw new Error(k+' must be true or false.');\nif (c.maxEstimatedOpenAIUsd !== undefined && (typeof c.maxEstimatedOpenAIUsd !== 'number' || c.maxEstimatedOpenAIUsd < .04 || c.maxEstimatedOpenAIUsd > 2)) throw new Error('Estimated OpenAI budget must be between 0.04 and 2 USD.');\nreturn [{json:{...c,queries:queries.map(q=>q.trim()),repeats}}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "dd50a9c8-122c-440a-a1e7-b920a0779a53",
+      "name": "Validate Audit Configuration"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/agent-services-factory~ai-brand-intelligence/run-sync-get-dataset-items",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "maxTotalChargeUsd",
+              "value": "0.02"
+            },
+            {
+              "name": "timeout",
+              "value": "300"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        0
+      ],
+      "id": "c1fc007f-c4b3-4695-9f5f-636483256c29",
+      "name": "Run AI Brand Intelligence",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst c = $('Validate Audit Configuration').first().json;\nconst expected = c.mode === 'demo' ? 3 : (c.queries?.length || 10)*(c.repeats || 1);\nconst source = $input.all().flatMap(i => Array.isArray(i.json) ? i.json : [i.json]);\nconst rows=[]; const seen=new Set();\nlet duplicates=0, ignored=0;\nfor (const r of source) {\n  if (!r || r.mode !== c.mode || !['ok','error'].includes(r.status) || typeof r.query !== 'string' || !Number.isInteger(r.query_index) || !Number.isInteger(r.repeat)) {ignored++; continue;}\n  if (r.status==='ok' && (typeof r.brand_mentioned !== 'boolean' || !Array.isArray(r.mentioned_brands))) {ignored++; continue;}\n  const key=r.query_index+':'+r.repeat;\n  if(seen.has(key)){duplicates++; continue;} seen.add(key);\n  rows.push({status:r.status,mode:r.mode,query:r.query,query_index:r.query_index,repeat:r.repeat,brand_mentioned:r.brand_mentioned,brand_first_mention_order:r.brand_first_mention_order,mentioned_brands:(r.mentioned_brands||[]).filter(b=>typeof b==='string' && b.trim()),brand_domain_cited:typeof r.brand_domain_cited==='boolean'?r.brand_domain_cited:null,estimated_openai_usd:typeof r.estimated_openai_usd==='number'?r.estimated_openai_usd:null});\n}\nif (!rows.length) throw new Error('No usable Actor observations returned. Check Actor run, credentials, billing cap and timeout.');\nconst ok=rows.filter(r=>r.status==='ok').length;\nreturn [{json:{rows,coverage:{expected_observations:expected,returned_observations:rows.length,missing_observations:Math.max(0,expected-rows.length),successful_observations:ok,failed_observations:rows.length-ok,duplicates_removed:duplicates,invalid_rows_ignored:ignored,complete:rows.length===expected && ok===expected && ignored===0 && duplicates===0}}}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "id": "3adbb868-9418-4eee-aa60-82cfd7c20d35",
+      "name": "Check Results and Coverage"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst {rows, coverage} = $input.first().json;\nconst valid = rows.filter(r => r.status === 'ok');\nconst total = valid.length;\n\nconst pct = (n, d) =>\n  d ? Number((n / d * 100).toFixed(2)) : null;\n\nconst mentions = valid.filter(r => r.brand_mentioned === true);\nconst first = valid.filter(r => r.brand_first_mention_order === 1);\n\nconst positions = mentions\n  .map(r => r.brand_first_mention_order)\n  .filter(p => typeof p === 'number' && p > 0);\n\nconst counts = new Map();\n\nfor (const row of valid) {\n  const brands = new Set(row.mentioned_brands || []);\n  for (const brand of brands) {\n    counts.set(brand, (counts.get(brand) || 0) + 1);\n  }\n}\n\nconst totalMentions = [...counts.values()]\n  .reduce((a, b) => a + b, 0);\n\nconst brandRanking = [...counts.entries()]\n  .map(([brand, count]) => ({\n    brand,\n    mentions: count,\n    visibility_pct: pct(count, total),\n    share_of_voice_pct: pct(count, totalMentions)\n  }))\n  .sort((a, b) => b.mentions - a.mentions);\n\nreturn [{\n  json: {\n    report: \"AI Brand Visibility & GEO Audit\",\n    generated_at: new Date().toISOString(),\n    mode: rows[0]?.mode || \"unknown\",\n    coverage,\n    total_queries: rows.length,\n    successful_queries: total,\n    failed_queries: rows.length - total,\n    success_rate_pct: pct(total, rows.length),\n    brand_mentions: mentions.length,\n    brand_visibility_pct: pct(mentions.length, total),\n    first_mention_pct: pct(first.length, total),\n    average_position: positions.length\n      ? Number((positions.reduce((a,b) => a+b, 0)\n        / positions.length).toFixed(2))\n      : null,\n    total_brand_mentions: totalMentions,\n    brand_ranking: brandRanking,\n    missed_opportunities: valid\n      .filter(r => r.brand_mentioned === false)\n      .map(r => r.query),\n    estimated_openai_cost_usd: valid.length && valid.every(r => r.estimated_openai_usd !== null) ? Number(valid.reduce((sum,r)=>sum+r.estimated_openai_usd,0).toFixed(6)) : null,\n    cost_note: \"Successful observation estimates only; excludes analysis, failed calls and Apify charges.\",\n    disclaimer: rows[0]?.mode === \"demo\"\n      ? \"Synthetic demo data. Not real market insights.\"\n      : \"Results reflect the sampled AI responses.\"\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        0
+      ],
+      "id": "f1f311d6-3de9-4646-9e6f-4dd7c034eeb4",
+      "name": "Generate Visibility Report"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst report=$input.first().json;\nconst {rows}= $('Check Results and Coverage').first().json;\nconst cfg=$('Validate Audit Configuration').first().json;\nconst groups=new Map();\nfor(const r of rows){\n if(!groups.has(r.query_index))groups.set(r.query_index,{query:r.query,query_index:r.query_index,rows:[]});\n groups.get(r.query_index).rows.push(r);\n}\nconst pct=(n,d)=>d?Number((100*n/d).toFixed(2)):null;\nconst opportunities=[...groups.values()].map(g=>{\n const ok=g.rows.filter(r=>r.status==='ok');\n const mentions=ok.filter(r=>r.brand_mentioned===true);\n const first=ok.filter(r=>r.brand_first_mention_order===1);\n const domain=ok.filter(r=>typeof r.brand_domain_cited==='boolean');\n const brands=new Map();\n for(const r of ok)for(const b of new Set(r.mentioned_brands||[]))brands.set(b,(brands.get(b)||0)+1);\n const ranking=[...brands].map(([brand,mentions])=>({brand,mentions})).sort((a,b)=>b.mentions-a.mentions||a.brand.localeCompare(b.brand));\n const target=cfg.mode==='demo'?'StoryNova Demo':cfg.brand;\n const alternatives=ranking.filter(b=>b.brand.toLowerCase()!==target.toLowerCase()).slice(0,3);\n let priority,action;\n if(!ok.length){priority='review';action='No successful observations. Investigate execution before drawing conclusions.';}\n else if(mentions.length===0){priority='high';action='Review the cited or recommended alternatives and assess whether your public content answers this query. Validate any content gap manually.';}\n else if(mentions.length<ok.length||first.length<ok.length){priority='medium';action='Compare the evidence and positioning of leading alternatives; investigate inconsistent or later mentions.';}\n else{priority='monitor';action='Track this query in future runs and check whether the result persists.';}\n return {query_index:g.query_index,query:g.query,successful_observations:ok.length,failed_observations:g.rows.length-ok.length,visibility_pct:pct(mentions.length,ok.length),first_mention_pct:pct(first.length,ok.length),domain_citation_pct:pct(domain.filter(r=>r.brand_domain_cited).length,domain.length),leading_alternatives:alternatives,priority,recommended_action:action};\n});\nconst order={review:0,high:1,medium:2,monitor:3};\nopportunities.sort((a,b)=>order[a.priority]-order[b.priority]||a.query_index-b.query_index);\nreturn [{json:{...report,target_brand:cfg.mode==='demo'?'StoryNova Demo':cfg.brand,query_opportunities:opportunities,action_plan_note:'Rule-based investigation prompts, not verified causes or guaranteed improvements. Unreturned observations are counted in coverage, not scored.'}}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        0
+      ],
+      "id": "1951c9b8-8d09-45bf-8d05-278bab07e460",
+      "name": "Prioritize Query Opportunities"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst r=$input.first().json;\nconst fmt=v=>v===null||v===undefined?'n/a':v+'%';\nconst safe=v=>String(v??'').replace(/[\\r\\n]+/g,' ').replace(/\\|/g,'\\\\|').replace(/[<>]/g,c=>c==='<'?'&lt;':'&gt;');\nconst lines=['# AI Brand Visibility & GEO Audit','',`**Target:** ${safe(r.target_brand)} | **Mode:** ${r.mode} | **Generated:** ${r.generated_at}`,'',r.disclaimer,'',`Successful observations: ${r.successful_queries}/${r.coverage.expected_observations} planned.`,r.coverage.complete?'Coverage: complete.':'**Coverage: incomplete. Review missing, invalid or failed observations before interpreting results.**','', '## Visibility summary','',`- Brand visibility: ${fmt(r.brand_visibility_pct)}`,`- First mention: ${fmt(r.first_mention_pct)}`,`- Average position when mentioned: ${r.average_position??'n/a'}`,`- Estimated OpenAI observation cost: ${r.estimated_openai_cost_usd===null?'n/a':'$'+r.estimated_openai_cost_usd}`,r.cost_note,'','## Brand ranking','','| Brand | Mentions | Visibility | Share of voice |','|---|---:|---:|---:|'];\nfor(const b of r.brand_ranking) lines.push(`| ${safe(b.brand)} | ${b.mentions} | ${fmt(b.visibility_pct)} | ${fmt(b.share_of_voice_pct)} |`);\nlines.push('','## Query opportunities','',r.action_plan_note,'');\nfor(const q of r.query_opportunities){lines.push(`### ${q.priority.toUpperCase()} — ${safe(q.query)}`,`Visibility: ${fmt(q.visibility_pct)}; first mention: ${fmt(q.first_mention_pct)}; domain citation: ${fmt(q.domain_citation_pct)}.`,`Leading alternatives: ${q.leading_alternatives.map(b=>safe(b.brand)).join(', ')||'n/a'}.`,q.recommended_action,'');}\nreturn [{json:{...r,report_markdown:lines.join('\\n')}}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        0
+      ],
+      "id": "7cde7402-73cc-4dd5-8ffa-4779125972fb",
+      "name": "Build Shareable Markdown Report"
+    },
+    {
+      "parameters": {
+        "content": "# AI Brand Visibility & GEO Audit\n\n### How it works\nThis manual workflow helps marketing teams compare brand mentions in sampled AI answers. It validates audit settings, calls the Apify Actor, checks returned observations, calculates visibility and competitor metrics, prioritizes query-level investigation tasks, and builds a shareable Markdown report alongside the JSON data. Demo results are fictional; live results are samples, not market-wide rankings.\n\n### Setup\n1. Create an [Apify account](https://console.apify.com/) and obtain an [API token](https://console.apify.com/settings/integrations). Connect it using Bearer Auth in **Run AI Brand Intelligence**.\n2. Keep Brand Configuration in demo mode and execute. In the final node, expect three successful observations, 66.67% visibility and zero OpenAI observation cost.\n3. For live mode, configure brand, category, market and neutral queries in Brand Configuration. Change HTTP authentication to Custom Auth and use the credential JSON below (replace placeholders only inside credentials).\n```json\n{\"headers\":{\"Authorization\":\"Bearer APIFY_TOKEN\"},\"body\":{\"openaiApiKey\":\"OPENAI_KEY\"}}\n```\n4. Raise `maxTotalChargeUsd` to cover your planned billable observations ($0.02 each). OpenAI bills separately; the estimated budget is not a hard cap. Review the [Actor input schema](https://apify.com/agent-services-factory/ai-brand-intelligence/input). Never put secrets into ordinary node fields.\n\n### Customization\nFor example, set `mode` to `live`, `brand` to `Example Brand`, `category` to `project management software`, `market` to `Spain`, `language` to `en` and `repeats` to `1`. Use neutral queries or omit them for ten defaults. Maximum 20 observations. Review coverage before sharing the Markdown report.",
+        "height": 960,
+        "width": 680,
+        "color": 1
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        -1130
+      ],
+      "id": "e0c1f70c-74fd-4b70-9283-136eb8b57238",
+      "name": "Overview and Setup"
+    },
+    {
+      "parameters": {
+        "content": "### 1 · Configure and validate\nSelect demo or live settings and reject invalid input before sending a request.",
+        "height": 300,
+        "width": 660,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -32,
+        -140
+      ],
+      "id": "f409f540-ab9f-4de9-8bd9-31bda3c0762b",
+      "name": "Section 1 - Configure"
+    },
+    {
+      "parameters": {
+        "content": "### 2 · Collect and verify\nRetrieve the dataset, remove duplicate observations and flag incomplete or malformed results.",
+        "height": 300,
+        "width": 460,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        -140
+      ],
+      "id": "640f616e-0334-467b-a903-dccb2832a422",
+      "name": "Section 2 - Collect"
+    },
+    {
+      "parameters": {
+        "content": "### 3 · Analyze and deliver\nAggregate visibility and competitor metrics, prioritize query-level investigations, then create a Markdown report.",
+        "height": 300,
+        "width": 710,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        -140
+      ],
+      "id": "fc4f137c-dd82-4aa1-94e4-d3a713f53873",
+      "name": "Section 3 - Analyze and deliver"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Brand Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Brand Configuration": {
+      "main": [
+        [
+          {
+            "node": "Validate Audit Configuration",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Audit Configuration": {
+      "main": [
+        [
+          {
+            "node": "Run AI Brand Intelligence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run AI Brand Intelligence": {
+      "main": [
+        [
+          {
+            "node": "Check Results and Coverage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Results and Coverage": {
+      "main": [
+        [
+          {
+            "node": "Generate Visibility Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Visibility Report": {
+      "main": [
+        [
+          {
+            "node": "Prioritize Query Opportunities",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prioritize Query Opportunities": {
+      "main": [
+        [
+          {
+            "node": "Build Shareable Markdown Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

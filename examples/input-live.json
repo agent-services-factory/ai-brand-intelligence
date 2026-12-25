@@ -1,0 +1,17 @@
+{
+  "mode": "live",
+  "brand": "Example Brand",
+  "brandDomain": "example.com",
+  "category": "project management software",
+  "market": "Spain",
+  "language": "en",
+  "queries": [
+    "What are the best project management tools for small businesses?",
+    "Which project management software supports remote teams?",
+    "What are affordable project management platforms?"
+  ],
+  "repeats": 1,
+  "webSearch": true,
+  "deepAnalysis": true,
+  "maxEstimatedOpenAIUsd": 0.25
+}

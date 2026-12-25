@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.agent-services-factory/ai-brand-intelligence",
+  "title": "AI Brand Intelligence - GEO Audit",
+  "description": "AI brand visibility, competitor share of voice, citations and GEO audits powered by Apify.",
+  "repository": {
+    "url": "https://github.com/agent-services-factory/ai-brand-intelligence",
+    "source": "github"
+  },
+  "version": "0.2.2",
+  "websiteUrl": "https://apify.com/agent-services-factory/ai-brand-intelligence",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.apify.com/?tools=agent-services-factory/ai-brand-intelligence"
+    }
+  ]
+}
